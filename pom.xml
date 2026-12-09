@@ -26,7 +26,8 @@
         <dependency>
             <groupId>org.testng</groupId>
             <artifactId>testng</artifactId>
-            <version>RELEASE</version>
+            <!-- fixed version: RELEASE pulls the newest testng, and 7.6+ requires Java 11; 7.5.x is the last line that runs on Java 8 -->
+            <version>7.5.1</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

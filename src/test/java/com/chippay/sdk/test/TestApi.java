@@ -2,7 +2,10 @@ package com.chippay.sdk.test;
 
 import com.chippay.sdk.ApiV1;
 import com.chippay.sdk.ApiV2;
+import com.chippay.sdk.CsvFileResult;
 import com.chippay.sdk.util.Utils;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.testng.SkipException;
 import org.testng.annotations.Test;
 
 import java.util.HashMap;
@@ -68,5 +71,76 @@ public class TestApi {
         String resp = apiV2.call("https://open-v2.chippaytest.com/cola/apiOpen/addOrder",params);
 
         System.out.println(resp);
+    }
+
+
+    private static final String QUERY_ORDER_RECORD_URL = "https://open-v2.chippaytest.com/cola/apiOpen/merchant/queryOrderRecord";
+    // one query per merchant every 60 seconds
+    private static final long RATE_LIMIT_MILLIS = 60_000L;
+
+    // page/pageSize are for JSON only, CSV ignores them (pass null)
+    private Map<String,Object> orderRecordParams(Integer page, Integer pageSize, String outputType) {
+        Map<String,Object> params = new HashMap<>();
+        params.put("companyId","12511234561");
+        params.put("recordType",1); // 1 express order, 2 merchant P2P order, 3 deposit order, 4 asset flow
+        params.put("orderType",1); // recordType 1/2 required, 1 buy, 2 sell
+        params.put("startTime","2026-10-01 00:00:00"); // UTC+8, inclusive
+        params.put("endTime","2026-10-31 00:00:00"); // UTC+8, exclusive, range 10 minutes to 31 days
+        params.put("outputType",outputType); // JSON or CSV
+        if (page != null) {
+            params.put("page",page);
+            params.put("pageSize",pageSize); // 1-500
+        }
+        return params;
+    }
+
+    @Test
+    public void TestQueryOrderRecordJson() throws Exception{
+        ApiV2 apiV2 = new ApiV2(reconciliationPrivateKey());
+        int pageSize = 500;
+        for (int page = 1; ; page++) {
+            JsonNode resp = Utils.mapper.readTree(apiV2.call(QUERY_ORDER_RECORD_URL, orderRecordParams(page, pageSize, "JSON")));
+            if (resp.get("code").asInt() != 200) {
+                System.out.println("error " + resp.get("code") + " " + resp.get("msg"));
+                return;
+            }
+            JsonNode data = resp.get("data");
+            long totalCount = data.get("totalCount").asLong();
+            System.out.println("page " + page + " records " + data.get("records").size() + " totalCount " + totalCount);
+            if ((long) page * pageSize >= totalCount) {
+                return;
+            }
+            Thread.sleep(RATE_LIMIT_MILLIS);
+        }
+    }
+
+    // CSV: one request streams all records (no paging) into a file; callCsvToFile checks #END against the data rows
+    @Test
+    public void TestQueryOrderRecordCsv() throws Exception{
+        ApiV2 apiV2 = new ApiV2(reconciliationPrivateKey());
+        Map<String,Object> params = orderRecordParams(null, null, "CSV");
+        String filePath = "order_record_" + params.get("recordType") + "_"
+                + params.get("startTime").toString().substring(0, 10).replace("-", "") + "_"
+                + params.get("endTime").toString().substring(0, 10).replace("-", "") + ".csv";
+        CsvFileResult result = apiV2.callCsvToFile(QUERY_ORDER_RECORD_URL, params, filePath);
+        if (!result.isCsv()) {
+            // errors before streaming starts (params, sign, rate limit 8053, busy 6060...) are returned as JSON
+            System.out.println("error " + result.getStatus() + " " + result.getJsonBody());
+        } else if (result.isComplete()) {
+            System.out.println("complete, saved " + result.getFilePath() + " count " + result.getRowCount());
+        } else {
+            // #ERROR, no #END (timeout or connection closed) or count mismatch: discard and query again
+            System.out.println("incomplete: " + result.getMessage() + ", partial file " + result.getFilePath());
+        }
+    }
+
+    // PKCS8 base64 passed by -Dchippay.privateKey=..., the public key must be uploaded as "reconciliation query" type;
+    // without it the order record tests are skipped so that mvn package still works
+    private static String reconciliationPrivateKey() {
+        String privateKey = System.getProperty("chippay.privateKey");
+        if (privateKey == null || privateKey.isEmpty()) {
+            throw new SkipException("set -Dchippay.privateKey to run the order record examples");
+        }
+        return privateKey;
     }
 }
