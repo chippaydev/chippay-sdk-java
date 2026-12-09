@@ -31,10 +31,10 @@ public class ApiV2 {
      */
     public CsvFileResult callCsvToFile(String url, Map<String,Object> params, String filePath) throws Exception{
 
-        Map<String,Object> origParams = new HashMap<>();
-        origParams.putAll(params);
+        // sign and send a copy: removeNull must not modify the caller's map
+        Map<String,Object> origParams = new HashMap<>(params);
 
-        String baseString = Utils.createBaseString(params);
+        String baseString = Utils.createBaseString(origParams);
         String sign = Utils.signRSA(baseString,privateKey);
         origParams.put("sign",sign);
         return Utils.httpPostCsvToFile(url,origParams,filePath);
